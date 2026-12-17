@@ -36,18 +36,18 @@ export default function Home() {
     <main id="main">
       <section className="hero">
         <div className="hero-copy">
-          <span className="eyebrow oct-fade-up">
+          <span className="eyebrow rise-in">
             <span className="eyebrow-dot" aria-hidden="true" />
             SUBSTRATE · DISTRIBUTED AGENT MEMORY
           </span>
-          <h1 className="hero-title oct-fade-up oct-fade-up-1">
+          <h1 className="hero-title rise-in rise-in-1">
             Remember everything. Surface what matters.
           </h1>
-          <p className="hero-sub oct-fade-up oct-fade-up-2">
+          <p className="hero-sub rise-in rise-in-2">
             Substrate is the memory layer for AI agents: durable sessions,
             budgeted context, a shared knowledge graph, and recall that learns.
           </p>
-          <div className="hero-ctas oct-fade-up oct-fade-up-3">
+          <div className="hero-ctas rise-in rise-in-3">
             <Link className="btn btn-primary" href="/demo">
               Start the demo
             </Link>
@@ -56,7 +56,7 @@ export default function Home() {
             </Link>
           </div>
         </div>
-        <div className="showcase-wrap oct-fade-up oct-fade-up-4">
+        <div className="showcase-wrap rise-in rise-in-4">
           <HeroShowcase />
         </div>
       </section>

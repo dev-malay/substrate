@@ -5,8 +5,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Substrate — Agent Memory Infrastructure",
-    template: "%s — Substrate",
+    default: "Substrate: Agent Memory Infrastructure",
+    template: "%s · Substrate",
   },
   description:
     "Substrate is a distributed memory and retrieval system for AI agents: durable sessions, budgeted context, learned recall, a shared knowledge graph, Raft consensus, and outcome-driven reweighting.",
@@ -57,7 +57,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
-        <div className="oct-landing">
+        <div className="app-shell">
           <a className="skip-link" href="#main">
             Skip to content
           </a>

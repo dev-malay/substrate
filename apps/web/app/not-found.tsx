@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 export default function NotFound() {
   return (
     <main className="page-main-narrow" id="main">
-      <p className="page-eyebrow">404 — not found</p>
+      <p className="page-eyebrow">404 · not found</p>
       <h1 className="page-title">This page is not in memory.</h1>
       <p className="page-intro">
         The address you followed does not exist. Nothing was deleted and no

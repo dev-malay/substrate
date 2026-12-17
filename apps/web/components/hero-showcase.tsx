@@ -1,484 +1,477 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
+import { BrandMark } from "./brand";
 import { CheckIcon } from "./icons";
 
-const tickers = [
-  { key: "SESSIONS", value: "1,284", change: "+12.4%", up: true },
-  { key: "RECALL@10", value: "94.2%", change: "+3.1%", up: true },
-  { key: "CONTEXT P95", value: "18ms", change: "−2ms", up: true },
-  { key: "EMBED QUEUE", value: "0", change: "draining", up: true },
-  { key: "CONSENSUS", value: "n1", change: "leader", up: true },
-  { key: "MEMORIES", value: "48.2K", change: "+812", up: true },
+type Phase = "hold" | "query" | "recall" | "assemble" | "learn";
+type CSSVars = CSSProperties & Record<`--${string}`, string | number>;
+
+const PHASE_MS: Record<Phase, number> = {
+  hold: 2600,
+  query: 1700,
+  recall: 2600,
+  assemble: 3200,
+  learn: 2800,
+};
+
+const NEXT_PHASE: Record<Phase, Phase> = {
+  hold: "query",
+  query: "recall",
+  recall: "assemble",
+  assemble: "learn",
+  learn: "hold",
+};
+
+const STEPS = ["Query", "Recall", "Assemble", "Learn"] as const;
+const TOTAL_TOKENS = 8000;
+const USED_TOKENS = 4232;
+
+const facts = [
+  "Customer is on the Scale plan.",
+  "All times are reported in UTC.",
 ];
 
-const droppedRows: Array<[string, string, number]> = [
-  ["0.482", "notes", 78],
-  ["0.451", "draft", 66],
-  ["0.429", "faq", 54],
-  ["0.407", "logs", 46],
-  ["0.382", "misc", 38],
-  ["0.361", "old", 29],
-  ["0.344", "tmp", 18],
+const memories = [
+  { text: "Refund window is 30 days from activation.", base: 0.94 },
+  { text: "Escalate billing disputes to the finance desk.", base: 0.91 },
+  { text: "Customer renewed on 12 March.", base: 0.89 },
+  { text: "Billing contact is dana@acme.io.", base: 0.87 },
 ];
 
-const packedRows: Array<[string, string, number]> = [
-  ["0.941", "refund", 92],
-  ["0.918", "policy", 84],
-  ["0.902", "runbook", 76],
-  ["0.887", "prefs", 68],
-  ["0.863", "billing", 58],
-  ["0.842", "SLA", 46],
-  ["0.821", "region", 34],
+const recentTurns = [
+  { role: "Dana", text: "I renewed on 12 March." },
+  { role: "Agent", text: "Invoice #1042 is on the Scale plan." },
+  { role: "Dana", text: "How long do they have to request a refund?" },
 ];
 
-const candles: Array<[number, number, number, number, number, boolean]> = [
-  [12, 86, 74, 90, 76, true],
-  [28, 74, 64, 78, 66, true],
-  [44, 64, 70, 72, 58, false],
-  [60, 70, 56, 72, 54, true],
-  [76, 56, 62, 64, 50, false],
-  [92, 62, 48, 64, 46, true],
-  [108, 48, 54, 56, 44, false],
-  [124, 54, 42, 56, 40, true],
-  [140, 42, 46, 50, 36, false],
-  [156, 46, 34, 48, 32, true],
-  [172, 34, 28, 38, 26, true],
-  [188, 28, 32, 34, 24, false],
-  [204, 32, 22, 34, 20, true],
-];
-
-const chartPoints =
-  "12,74 28,64 44,70 60,56 76,62 92,48 108,54 124,42 140,46 156,34 172,28 188,32 204,22";
-
-const contextLines = [
-  {
-    tag: "Fact",
-    text: "Customer is on the Scale plan.",
-    score: "pinned",
-    tokens: "148t",
-  },
-  {
-    tag: "Fact",
-    text: "All times are reported in UTC.",
-    score: "pinned",
-    tokens: "96t",
-  },
-  {
-    tag: "Memory",
-    text: "Refund window is 30 days from activation.",
-    score: "0.94",
-    tokens: "486t",
-  },
-  {
-    tag: "Memory",
-    text: "Escalate billing disputes to the finance desk.",
-    score: "0.91",
-    tokens: "512t",
-  },
-  {
-    tag: "Memory",
-    text: "Customer renewed on 12 March.",
-    score: "0.89",
-    tokens: "194t",
-  },
-  {
-    tag: "Memory",
-    text: "Billing contact is dana@acme.io.",
-    score: "0.87",
-    tokens: "268t",
-  },
-  {
-    tag: "Memory",
-    text: "Invoice #1042 was disputed in April.",
-    score: "0.84",
-    tokens: "342t",
-  },
-  {
-    tag: "Memory",
-    text: "Refund was approved by the finance desk.",
-    score: "0.82",
-    tokens: "296t",
-  },
-  {
-    tag: "Memory",
-    text: "Customer prefers email over phone.",
-    score: "0.79",
-    tokens: "174t",
-  },
-  {
-    tag: "Memory",
-    text: "Region is us-east-1 for this workspace.",
-    score: "0.76",
-    tokens: "208t",
-  },
-  {
-    tag: "Memory",
-    text: "SLA credits apply after 99.9% uptime.",
-    score: "0.74",
-    tokens: "384t",
-  },
-  {
-    tag: "Memory",
-    text: "Workspace has SSO enforced for all seats.",
-    score: "0.71",
-    tokens: "452t",
-  },
-  {
-    tag: "Memory",
-    text: "Customer asked for a copy of the invoice.",
-    score: "0.69",
-    tokens: "226t",
-  },
-  {
-    tag: "user",
-    text: "How long do they have to request a refund?",
-    score: "",
-    tokens: "142t",
-  },
-  {
-    tag: "assistant",
-    text: "They have 30 days from activation.",
-    score: "",
-    tokens: "186t",
-  },
-  {
-    tag: "user",
-    text: "And who approves the credit?",
-    score: "",
-    tokens: "118t",
-  },
-];
-
-function BookRows({
-  rows,
-  tone,
-}: {
-  rows: Array<[string, string, number]>;
-  tone: "ask" | "bid";
-}) {
+function PauseGlyph() {
   return (
-    <>
-      {rows.map(([score, label, width], index) => (
-        <div className="book-row" key={`${tone}-${label}`}>
-          <div
-            className={`book-bar ${
-              tone === "ask" ? "book-bar-ask" : "book-bar-bid"
-            }`}
-            style={{
-              width: `${width}%`,
-              animationDelay: `${(index * 0.37) % 1.8}s`,
-              animationDuration: `${2.6 + (index % 4) * 0.5}s`,
-            }}
-          />
-          <span
-            className={tone === "ask" ? "book-price-ask" : "book-price-bid"}
-          >
-            {score}
-          </span>
-          <span className="book-size">{label}</span>
-        </div>
-      ))}
-    </>
+    <svg
+      width="8"
+      height="8"
+      viewBox="0 0 8 8"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="1" y="1" width="2" height="6" rx="0.5" fill="currentColor" />
+      <rect x="5" y="1" width="2" height="6" rx="0.5" fill="currentColor" />
+    </svg>
+  );
+}
+
+function PlayGlyph() {
+  return (
+    <svg
+      width="8"
+      height="8"
+      viewBox="0 0 8 8"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M2 1.2 6.8 4 2 6.8Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function SendGlyph() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M8 12.5v-9" />
+      <path d="m4 7 4-4 4 4" />
+    </svg>
   );
 }
 
 export function HeroShowcase() {
-  const [topScore, setTopScore] = useState({ value: 0.942, dir: 1 });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const usedRef = useRef(USED_TOKENS);
+  const rafRef = useRef<number | null>(null);
+
+  const [phase, setPhase] = useState<Phase>("hold");
+  const [cycles, setCycles] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [reduced, setReduced] = useState(false);
+  const [inView, setInView] = useState(true);
+  const [pageVisible, setPageVisible] = useState(true);
+  const [used, setUsed] = useState(USED_TOKENS);
+
+  const running = !reduced && !paused && inView && pageVisible;
+  const budgetActive =
+    phase === "assemble" || phase === "learn" || phase === "hold";
 
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setTopScore((current) => {
-        const delta = (Math.random() - 0.48) * 0.012;
-        const next = Math.max(0.88, Math.min(0.99, current.value + delta));
-        return { value: next, dir: next >= current.value ? 1 : -1 };
-      });
-    }, 900);
-    return () => window.clearInterval(timer);
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => {
+      setReduced(query.matches);
+      if (query.matches) setPhase("hold");
+    };
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
   }, []);
 
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => setInView(entries.some((entry) => entry.isIntersecting)),
+      { threshold: 0.12 },
+    );
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const sync = () => setPageVisible(!document.hidden);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, []);
+
+  useEffect(() => {
+    if (reduced || !running) return;
+    const timer = window.setTimeout(() => {
+      if (phase === "assemble") setCycles((value) => value + 1);
+      setPhase(NEXT_PHASE[phase]);
+    }, PHASE_MS[phase]);
+    return () => window.clearTimeout(timer);
+  }, [phase, reduced, running]);
+
+  useEffect(() => {
+    const target = budgetActive ? USED_TOKENS : 0;
+    if (reduced) {
+      usedRef.current = target;
+      setUsed(target);
+      return;
+    }
+    if (!running) return;
+    const from = usedRef.current;
+    if (from === target) return;
+    const duration = target === 0 ? 500 : 2300;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = Math.round(from + (target - from) * eased);
+      usedRef.current = next;
+      setUsed(next);
+      if (progress < 1) rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    };
+  }, [budgetActive, reduced, running]);
+
+  const activeStep =
+    phase === "query"
+      ? 0
+      : phase === "recall"
+        ? 1
+        : phase === "assemble"
+          ? 2
+          : phase === "learn"
+            ? 3
+            : -1;
+
+  const stepState = (index: number) => {
+    if (phase === "hold") return "done";
+    if (index < activeStep) return "done";
+    if (index === activeStep) return "active";
+    return "todo";
+  };
+
+  const pendingLabel =
+    phase === "query" ? "Reading the request" : "Recalling memory";
+
+  const toggleLabel = reduced ? "Paused" : paused ? "Play" : "Pause";
+  const toggleAria = reduced
+    ? "Animation paused by reduced motion setting"
+    : paused
+      ? "Resume animation"
+      : "Pause animation";
+
+  const scores = memories.map((item) => {
+    const value = 1 - (1 - item.base) * Math.pow(0.9, cycles);
+    const previous =
+      1 - (1 - item.base) * Math.pow(0.9, Math.max(0, cycles - 1));
+    return { ...item, value, delta: value - previous };
+  });
+
   return (
-    <div className="showcase">
-      <div className="oct-orb oct-orb-green" aria-hidden="true" />
-      <div className="oct-orb oct-orb-red" aria-hidden="true" />
-      <div className="oct-stage-grid-bg" aria-hidden="true" />
+    <div
+      ref={rootRef}
+      className="hero-demo"
+      data-phase={phase}
+      data-running={running ? "true" : "false"}
+    >
+      <p className="sr-only">
+        Product demo of an Atlas Support agent answering a refund question from
+        Dana. While the request is read and Substrate recalls memory, the
+        assistant prepares a reply. It grounds the answer in pinned facts,
+        vector memories, and recent turns, then packs 4,232 of 8,000 available
+        tokens into the context window. Once Dana marks the ticket resolved, the
+        outcome is verified and the recalled memory scores increase.
+      </p>
 
-      <div className="ticker-strip">
-        <div className="ticker-track">
-          {[...tickers, ...tickers].map((item, index) => (
-            <span
-              className="ticker-item"
-              key={`${item.key}-${index}`}
-              aria-hidden={index >= tickers.length}
-            >
-              <span className="ticker-key">{item.key}</span>
-              <span className="ticker-val">{item.value}</span>
-              <span className={item.up ? "ticker-up" : "ticker-down"}>
-                {item.change}
-              </span>
-            </span>
+      <header className="hd-bar">
+        <div className="hd-app" aria-hidden="true">
+          <span className="hd-app-mark">
+            <BrandMark size={16} />
+          </span>
+          <div className="hd-app-id">
+            <p className="hd-app-name">Atlas Support</p>
+            <p className="hd-app-sub">agent-7 · session #418</p>
+          </div>
+        </div>
+
+        <ol className="hd-steps" aria-hidden="true">
+          {STEPS.map((step, index) => (
+            <li className="hd-step" data-state={stepState(index)} key={step}>
+              <span className="hd-step-dot" />
+              {step}
+            </li>
           ))}
-        </div>
-      </div>
+        </ol>
 
-      <div className="showcase-grid">
-        <div className="book-panel">
-          <div className="book-head">
-            <span className="book-title">Recall pool</span>
-            <span className="live-badge">
-              <span className="live-dot" aria-hidden="true" />
-              LIVE
-            </span>
-          </div>
-          <BookRows rows={droppedRows} tone="ask" />
-          <div className="book-mid">
-            <span className={`book-last ${topScore.dir === 1 ? "" : "down"}`}>
-              {topScore.value.toFixed(3)}
-            </span>
-            <span className="book-spread">top match</span>
-          </div>
-          <BookRows rows={packedRows} tone="bid" />
+        <div className="hd-actions">
+          <button
+            type="button"
+            className="hd-toggle"
+            onClick={() => setPaused((value) => !value)}
+            disabled={reduced}
+            aria-label={toggleAria}
+            title={toggleAria}
+          >
+            {paused || reduced ? <PlayGlyph /> : <PauseGlyph />}
+            <span>{toggleLabel}</span>
+          </button>
         </div>
+      </header>
 
-        <div className="showcase-center">
-          <div className="app-window" role="img" aria-label="Substrate context inspector preview">
-            <div className="win-chrome">
-              <div className="win-dots" aria-hidden="true">
-                <span className="win-dot win-dot-red" />
-                <span className="win-dot win-dot-amber" />
-                <span className="win-dot win-dot-green" />
-              </div>
-              <span className="win-title">substrate / context-inspector</span>
-              <span className="win-live">LIVE</span>
+      <div className="hd-body">
+        <section className="hd-thread" aria-hidden="true">
+          <div className="hd-thread-top">
+            <span className="hd-avatar">D</span>
+            <div className="hd-person">
+              <p className="hd-person-name">Dana Whitfield</p>
+              <p className="hd-person-sub">dana@acme.io</p>
             </div>
-            <div className="win-body">
-              <div className="win-main">
-                <div className="win-main-head">
-                  <div>
-                    <p className="win-main-title">Context Inspector</p>
-                    <p className="win-main-sub">
-                      atlas-support · agent-7 · request 8f31
-                    </p>
-                  </div>
-                  <span className="win-query">q_7f2c…</span>
+            <span className="hd-ticket">#418</span>
+          </div>
+
+          <div className="hd-messages">
+            <div className="hd-msg hd-msg-user">
+              <div className="hd-msg-head">
+                <span className="hd-avatar hd-avatar-sm">D</span>
+                <p className="hd-msg-meta">
+                  <b>Dana</b> · 09:42
+                </p>
+              </div>
+              <p className="hd-bubble">
+                How long do they have to request a refund?
+              </p>
+            </div>
+
+            <div className="hd-msg hd-msg-agent">
+              <div className="hd-msg-head">
+                <span className="hd-avatar hd-avatar-sm hd-avatar-brand">
+                  <BrandMark size={13} />
+                </span>
+                <p className="hd-msg-meta">
+                  <b>Atlas Support</b> · 09:42
+                </p>
+              </div>
+
+              <div className="hd-answer-area">
+                <div className="hd-pending">
+                  <p className="hd-pending-label">
+                    {pendingLabel}
+                    <span className="hd-dots">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  </p>
+                  <span className="hd-skeleton" style={{ width: "92%" }} />
+                  <span className="hd-skeleton" style={{ width: "64%" }} />
                 </div>
-                <div className="win-params">
-                  <span className="win-param">
-                    budget <b>8,000</b>
-                  </span>
-                  <span className="win-param">
-                    threshold <b>0.70</b>
-                  </span>
-                  <span className="win-param">
-                    top_k <b>10</b>
-                  </span>
-                  <span className="win-param">
-                    rerank <b>on</b>
-                  </span>
-                </div>
-                <div className="win-context">
-                  {contextLines.map((line, index) => (
-                    <div className="win-line" key={`${line.tag}-${index}`}>
-                      <span className="win-line-no">{index + 1}</span>
-                      <span
-                        className={`win-line-tag ${line.tag.toLowerCase()}`}
-                      >
-                        {line.tag}
+
+                <div className="hd-answer">
+                  <p className="hd-reply">
+                    Dana has 30 days from activation to request a refund. The
+                    renewal on 12 March is covered through 11 April, and billing
+                    can still adjust invoice #1042.
+                  </p>
+                  <p className="hd-reply-meta">
+                    <span>4 memories</span>
+                    <span>q_7f2c</span>
+                  </p>
+                  <div className="hd-outcome-slot">
+                    <div className="hd-outcome">
+                      <span className="hd-outcome-mark">
+                        <CheckIcon size={12} />
                       </span>
-                      <span className="win-line-text">{line.text}</span>
-                      {line.score ? (
-                        <span className="win-line-score">{line.score}</span>
-                      ) : null}
-                      <span className="win-line-tokens">{line.tokens}</span>
+                      <div className="hd-outcome-copy">
+                        <p className="hd-outcome-title">Resolved by Dana</p>
+                        <p className="hd-outcome-sub">
+                          Refund approved · scores updated
+                        </p>
+                      </div>
+                      <span className="hd-outcome-plus">+1 verified</span>
                     </div>
-                  ))}
-                </div>
-                <div className="win-budget">
-                  <div className="win-budget-head">
-                    <span>CONTEXT BUDGET</span>
-                    <span>
-                      <b>5,214</b> / 8,000
-                    </span>
                   </div>
-                  <div className="win-budget-bar">
-                    <span
-                      className="win-budget-seg"
-                      style={{ width: "3%", background: "var(--color-green)" }}
-                    />
-                    <span
-                      className="win-budget-seg"
-                      style={{ width: "44%", background: "var(--color-amber)" }}
-                    />
-                    <span
-                      className="win-budget-seg"
-                      style={{ width: "6%", background: "#7aa2f7" }}
-                    />
-                    <span
-                      className="win-budget-seg"
-                      style={{
-                        width: "12%",
-                        background: "var(--color-text-dim)",
-                        opacity: 0.4,
-                      }}
-                    />
-                  </div>
-                  <div className="win-budget-legend">
-                    <span>
-                      <span
-                        className="win-legend-dot"
-                        style={{ background: "var(--color-green)" }}
-                      />
-                      facts 244t
-                    </span>
-                    <span>
-                      <span
-                        className="win-legend-dot"
-                        style={{ background: "var(--color-amber)" }}
-                      />
-                      long-term 3.5k
-                    </span>
-                    <span>
-                      <span
-                        className="win-legend-dot"
-                        style={{ background: "#7aa2f7" }}
-                      />
-                      recent 446t
-                    </span>
-                    <span>35% free</span>
-                  </div>
-                </div>
-                <div className="win-foot">
-                  <span>query_id q_7f2c… · ttl 300s</span>
-                  <span className="win-feedback">
-                    <CheckIcon size={8} /> outcome +1
-                  </span>
                 </div>
               </div>
             </div>
           </div>
 
-          <div
-            className="float-chip float-chip-left"
-            style={{ animationDelay: "0.6s" }}
-          >
-            <p className="chip-label">RECALLED</p>
-            <p className="chip-value green">+3 memories</p>
+          <div className="hd-composer">
+            <span className="hd-composer-text">Message Dana...</span>
+            <span className="hd-send">
+              <SendGlyph />
+            </span>
           </div>
-          <div
-            className="float-chip float-chip-right"
-            style={{ animationDelay: "2.1s" }}
-          >
-            <p className="chip-label">CONTEXT</p>
-            <p className="chip-value">5.2k / 8k tok</p>
-          </div>
-        </div>
+        </section>
 
-        <div className="side-col">
-          <div className="side-card">
-            <div className="chart-head">
-              <span className="chart-title">RECALL@10 · 24h</span>
-              <span className="live-dot" aria-hidden="true" />
+        <section className="hd-context" aria-hidden="true">
+          <div className="hd-context-head">
+            <div>
+              <p className="hd-context-title">Context</p>
+              <p className="hd-context-sub">Built for this turn</p>
             </div>
-            <svg
-              viewBox="0 0 220 120"
-              className="recall-chart"
-              role="img"
-              aria-label="Recall precision trending upward over 24 hours"
+            <p className="hd-tokens">
+              <b>{used.toLocaleString("en-US")}</b>
+              <span> / {TOTAL_TOKENS.toLocaleString("en-US")} tokens</span>
+            </p>
+          </div>
+
+          <div className="hd-budget">
+            <span
+              className="hd-seg hd-seg-fact"
+              style={{ "--w": "3.05%", "--d": "120ms" } as CSSVars}
             >
-              <line
-                x1="0"
-                x2="220"
-                y1="22"
-                y2="22"
-                stroke="var(--color-text-dim)"
-                strokeWidth="1"
-                strokeDasharray="3 4"
-                opacity="0.6"
-              />
-              {candles.map(([x, open, close, high, low, up], index) => (
-                <g key={`candle-${index}`}>
-                  <line
-                    x1={x}
-                    x2={x}
-                    y1={high}
-                    y2={low}
-                    stroke={up ? "var(--color-green)" : "var(--color-red)"}
-                    strokeWidth="1.5"
-                  />
-                  <rect
-                    x={x - 4}
-                    y={Math.min(open, close)}
-                    width="8"
-                    height={Math.max(2, Math.abs(open - close))}
-                    rx="1"
-                    fill={up ? "var(--color-green)" : "var(--color-red)"}
-                  />
-                </g>
-              ))}
-              <polyline
-                points={chartPoints}
-                fill="none"
-                stroke="var(--color-green)"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                className="oct-chart-line"
-              />
-              <circle
-                cx="204"
-                cy="22"
-                r="3.5"
-                fill="var(--color-green)"
-              />
-              <circle
-                cx="204"
-                cy="22"
-                r="3.5"
-                fill="none"
-                stroke="var(--color-green)"
-              >
-                <animate
-                  attributeName="r"
-                  values="3.5;9"
-                  dur="1.6s"
-                  repeatCount="indefinite"
-                />
-                <animate
-                  attributeName="opacity"
-                  values="0.8;0"
-                  dur="1.6s"
-                  repeatCount="indefinite"
-                />
-              </circle>
-            </svg>
+              <i />
+            </span>
+            <span
+              className="hd-seg hd-seg-memory"
+              style={{ "--w": "44.275%", "--d": "450ms" } as CSSVars}
+            >
+              <i />
+            </span>
+            <span
+              className="hd-seg hd-seg-recent"
+              style={{ "--w": "5.575%", "--d": "1150ms" } as CSSVars}
+            >
+              <i />
+            </span>
           </div>
 
-          <div className="stat-card">
-            <div className="stat-card-row">
-              <div>
-                <p className="stat-label">MEMORIES</p>
-                <p className="stat-value">48,214</p>
-              </div>
-              <span className="feature-stat">+812</span>
-            </div>
-            <p className="stat-sub">across 1,284 active sessions</p>
+          <div className="hd-legend">
+            <span>
+              <i className="hd-key hd-key-fact" />
+              Facts <b>244t</b>
+            </span>
+            <span>
+              <i className="hd-key hd-key-memory" />
+              Memory <b>3,542t</b>
+            </span>
+            <span>
+              <i className="hd-key hd-key-recent" />
+              Recent <b>446t</b>
+            </span>
+            <span>
+              <i className="hd-key hd-key-free" />
+              Free <b>3,768t</b>
+            </span>
           </div>
 
-          <div className="stat-card">
-            <div className="stat-split">
-              <div>
-                <p className="stat-label">VERIFIED</p>
-                <p className="stat-value green">82.4%</p>
+          <div className="hd-groups">
+            <div className="hd-group hd-group-facts">
+              <div className="hd-group-head">
+                <h3>Pinned facts</h3>
+                <span>244t</span>
               </div>
-              <div>
-                <p className="stat-label">REWEIGHTS</p>
-                <p className="stat-value">1,284</p>
+              <div className="hd-list">
+                {facts.map((fact, index) => (
+                  <p
+                    className="hd-item hd-fact"
+                    style={{ "--i": index } as CSSVars}
+                    key={fact}
+                  >
+                    {fact}
+                  </p>
+                ))}
+              </div>
+            </div>
+
+            <div className="hd-group hd-group-memory">
+              <div className="hd-group-head">
+                <h3>Recalled memories</h3>
+                <span>4 of 11</span>
+              </div>
+              <div className="hd-list">
+                {scores.map((item, index) => (
+                  <div
+                    className="hd-item hd-memory"
+                    style={{ "--i": index } as CSSVars}
+                    key={item.text}
+                  >
+                    <span className="hd-memory-text">{item.text}</span>
+                    <span className="hd-score">
+                      <span className="hd-score-val">
+                        {item.value.toFixed(3)}
+                      </span>
+                      <span className="hd-score-delta">
+                        {cycles > 0 ? `+${item.delta.toFixed(3)}` : ""}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+                <p
+                  className="hd-item hd-more"
+                  style={{ "--i": 4 } as CSSVars}
+                >
+                  <span>7 more memories recalled</span>
+                  <span>2,082t</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="hd-group hd-group-recent">
+              <div className="hd-group-head">
+                <h3>Recent turns</h3>
+                <span>446t</span>
+              </div>
+              <div className="hd-list">
+                {recentTurns.map((turn, index) => (
+                  <div
+                    className="hd-item hd-turn"
+                    style={{ "--i": index } as CSSVars}
+                    key={turn.text}
+                  >
+                    <span className="hd-turn-role">{turn.role}</span>
+                    <span className="hd-turn-text">{turn.text}</span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
