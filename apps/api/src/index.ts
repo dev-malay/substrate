@@ -32,14 +32,24 @@ import { handleGlobal } from "./knowledge/globalHandler.js";
 import { handleKnowledge } from "./knowledge/handler.js";
 import { startKnowledgeWorkers, tryEnqueueKnowledge } from "./knowledge/worker.js";
 import { startEmbeddingWorkers, tryEnqueue } from "./worker.js";
-import { stTrim } from "./stores/shortTerm.js";
+import { coreDelete } from "./stores/core.js";
+import { stDelete, stTrim } from "./stores/shortTerm.js";
 import { vectors } from "./stores/vectors.js";
 import { handleFeedback } from "./adaptive/handler.js";
+import { deleteSessionScores } from "./adaptive/scoring.js";
 import { handleOvl } from "./ovl/handler.js";
+import { deleteSessionOvl } from "./ovl/store.js";
 import { metrics, renderMetrics } from "./metrics.js";
-import { globalConflicts, globalEntities, globalRelationships } from "./knowledge/global.js";
-import { dumpSummaries } from "./consolidation/store.js";
-import { listCheckpoints } from "./history/checkpoint.js";
+import {
+  globalConflicts,
+  globalEntities,
+  globalRelationships,
+  pruneSession,
+} from "./knowledge/global.js";
+import { deleteSessionGraph } from "./knowledge/graph.js";
+import { sessionAgents, visibility } from "./raft/stateMachine.js";
+import { deleteSessionSummaries, dumpSummaries } from "./consolidation/store.js";
+import { deleteSessionCheckpoints, listCheckpoints } from "./history/checkpoint.js";
 
 const port = Number(process.env.PORT || 3000);
 const embedder = makeEmbeddingProvider();
@@ -188,7 +198,17 @@ Bun.serve({
         const viaRaft = await writeCommand(path, { kind: "DeleteSession", session_id: sessionId });
         if (viaRaft) return viaRaft;
         deleteSession(sessionId);
+        stDelete(sessionId);
+        coreDelete(sessionId);
         vectors.deleteSession(sessionId);
+        deleteSessionGraph(sessionId);
+        pruneSession(sessionId);
+        visibility.delete(sessionId);
+        sessionAgents.delete(sessionId);
+        deleteSessionSummaries(sessionId);
+        deleteSessionCheckpoints(sessionId);
+        deleteSessionScores(sessionId);
+        deleteSessionOvl(sessionId);
         tryEnqueue({ kind: "deleteSession", sessionId });
         return noContent();
       }
