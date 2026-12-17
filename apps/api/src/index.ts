@@ -43,14 +43,21 @@ import { listCheckpoints } from "./history/checkpoint.js";
 
 const port = Number(process.env.PORT || 3000);
 const embedder = makeEmbeddingProvider();
+const knowledgeExtractor = makeKnowledgeExtractor();
+const summarizer = makeSummarizer();
+console.log(
+  "providers: embeddings=" + embedder.name + "/" + embedder.model +
+    " extractor=" + knowledgeExtractor.name + "/" + knowledgeExtractor.model +
+    " summarizer=" + summarizer.name + "/" + summarizer.model,
+);
 startEmbeddingWorkers(embedder, config.embeddingMaxConcurrency, config.mpscChannelSize);
 startKnowledgeWorkers(
-  makeKnowledgeExtractor(),
+  knowledgeExtractor,
   config.knowledgeMaxWorkers,
   config.knowledgeChannelSize,
 );
 startConsolidationWorkers(
-  makeSummarizer(),
+  summarizer,
   config.consolidationMaxWorkers, config.consolidationChannelSize
 );
 

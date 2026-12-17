@@ -58,8 +58,9 @@ async function runLoop(provider: EmbeddingProvider) {
       if (!vec) throw new Error("empty embedding");
       vectors.insert(job.sessionId, job.messageId, job.text, vec);
       setStatus(job.sessionId, job.messageId, "completed");
-    } catch {
+    } catch (error) {
       setStatus(job.sessionId, job.messageId, "failed");
+      console.error("embedding failed:", error instanceof Error ? error.message : String(error));
     }
     // metrics.embeddingDuration.observe({ model: provider.name }, (Date.now() - t0) / 1000)
     metrics.embeddingQueueSize.set(queue.length);

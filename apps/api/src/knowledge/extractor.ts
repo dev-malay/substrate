@@ -1,8 +1,16 @@
 import type { ExtractionResult } from "./types.js";
 import type { Entity, Relationship } from "../raft/types.js";
+import {
+  chatProviderSettings,
+  isRetryableStatus,
+  openAICompatibleUrl,
+  responseDetail,
+  waitBeforeRetry,
+} from "../openaiCompatible.js";
 
 export interface KnowledgeExtractor {
   readonly name: string;
+  readonly model: string;
   extract(text: string): Promise<ExtractionResult>;
 }
 
@@ -19,6 +27,7 @@ function pushUnique(list: Entity[], e: Entity) {
 
 export class MockKnowledgeExtractor implements KnowledgeExtractor {
   readonly name = "mock";
+  readonly model = "mock";
 
   async extract(text: string): Promise<ExtractionResult> {
     const entities: Entity[] = [];
@@ -47,57 +56,108 @@ const SYSTEM_PROMPT = [
   'Shape: {"entities":[{"name":"","entity_type":"","attributes":{}}],"relationships":[{"from":"","to":"","relationship_type":""}]}'
 ].join(" ");
 
+function parseExtraction(content: string): ExtractionResult {
+  const trimmed = content.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fenced ? fenced[1]! : trimmed;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  const body = start >= 0 && end > start ? candidate.slice(start, end + 1) : candidate;
+  const parsed = JSON.parse(body) as Partial<ExtractionResult>;
+  return {
+    entities: Array.isArray(parsed.entities) ? parsed.entities : [],
+    relationships: Array.isArray(parsed.relationships) ? parsed.relationships : [],
+  };
+}
+
 export class OpenAIKnowledgeExtractor implements KnowledgeExtractor {
-  readonly name = "openai";
-  private maxRetries = 3;
+  readonly name: string;
+  readonly model: string;
+  private maxRetries = 5;
 
   constructor(
+    kind: string,
     private apiKey: string,
-    private baseUrl = "https://api.openai.com",
+    private baseUrl: string,
+    model: string,
+    private apiKeyEnv = "OPENAI_API_KEY",
   ) {
-    if (!apiKey) throw new Error("OPENAI_API_KEY required");
+    this.name = kind;
+    this.model = model;
+    if (!apiKey) throw new Error(this.apiKeyEnv + " required");
   }
 
   async extract(text: string): Promise<ExtractionResult> {
     let attempt = 0;
     for (;;) {
-      const res = await fetch(this.baseUrl + "/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          authorization: "Bearer " + this.apiKey,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini",
-          temperature: 0.0,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: text }
-          ]
-        })
-      });
-      if (res.status === 429 && attempt < this.maxRetries) {
-        await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** attempt, 30000)));
+      let res: Response;
+      try {
+        res = await fetch(openAICompatibleUrl(this.baseUrl, "/chat/completions"), {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + this.apiKey,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            model: this.model,
+            temperature: 0.0,
+            response_format: { type: "json_object" },
+            messages: [
+              { role: "system", content: SYSTEM_PROMPT },
+              { role: "user", content: text },
+            ],
+          }),
+        });
+      } catch (error) {
+        if (attempt < this.maxRetries) {
+          await waitBeforeRetry(null, attempt);
+          attempt += 1;
+          continue;
+        }
+        throw new Error(
+          "extraction network error (" + this.name + "/" + this.model + "): " +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+      if (isRetryableStatus(res.status) && attempt < this.maxRetries) {
+        await waitBeforeRetry(res, attempt);
         attempt += 1;
         continue;
       }
-      if (!res.ok) throw new Error("extraction failed: " + res.status);
+      if (res.status === 429) {
+        throw new Error(
+          "extraction rate limited (" + this.name + "/" + this.model + "): " +
+            (await responseDetail(res)),
+        );
+      }
+      if (!res.ok) {
+        throw new Error(
+          "extraction failed (" + this.name + "/" + this.model + "): " +
+            res.status + " " + (await responseDetail(res)),
+        );
+      }
       const json = (await res.json()) as {
-        choices: Array<{ message: { content: string } }>;
+        choices?: Array<{ message?: { content?: string } }>;
       };
-      const parsed = JSON.parse(json.choices[0]?.message.content || "{}") as ExtractionResult;
-      return { entities: parsed.entities || [], relationships: parsed.relationships || [] };
+      const content = json.choices?.[0]?.message?.content;
+      if (typeof content !== "string" || content.trim().length === 0) {
+        throw new Error("extraction returned empty content (" + this.name + "/" + this.model + ")");
+      }
+      return parseExtraction(content);
     }
   }
 }
 
 export function makeKnowledgeExtractor(): KnowledgeExtractor {
-  const kind = (process.env.KNOWLEDGE_EXTRACTOR || "mock").toLowerCase()
-  if (kind === "openai") {
-    return new OpenAIKnowledgeExtractor(
-      process.env.OPENAI_API_KEY || "",
-      process.env.OPENAI_BASE_URL || "https://api.openai.com")
-  }
-  return new MockKnowledgeExtractor();
+  const kind = (process.env.KNOWLEDGE_EXTRACTOR || "mock").trim().toLowerCase();
+  if (kind === "mock") return new MockKnowledgeExtractor();
+  const settings = chatProviderSettings(kind, "knowledge");
+  if (!settings) throw new Error("unsupported KNOWLEDGE_EXTRACTOR: " + kind);
+  return new OpenAIKnowledgeExtractor(
+    settings.kind,
+    settings.apiKey,
+    settings.baseUrl,
+    settings.model,
+    settings.apiKeyEnv,
+  );
 }

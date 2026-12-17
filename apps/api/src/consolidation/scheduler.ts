@@ -98,8 +98,9 @@ async function runLoop(summarizer: Summarizer) {
         metrics.consolidations.inc();
         metrics.messagesConsolidated.inc({}, consumed.length);
       }
-    } catch {
-      // summarizer failure never blocks the queue 
+    } catch (error) {
+      // summarizer failure never blocks the queue
+      console.error("summarize failed:", error instanceof Error ? error.message : String(error));
     }
     release();
   }

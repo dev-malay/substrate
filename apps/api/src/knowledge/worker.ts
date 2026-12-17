@@ -58,8 +58,9 @@ async function runLoop(extractor: KnowledgeExtractor) {
           );
         }
       }
-    } catch {
+    } catch (error) {
       // extraction failure never blocks the queue
+      console.error("extraction failed:", error instanceof Error ? error.message : String(error));
     }
   }
 }
