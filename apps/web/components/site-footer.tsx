@@ -33,7 +33,7 @@ export function SiteFooter() {
               <Link href="/demo#before-you-start">Getting started</Link>
             </li>
             <li>
-              <Link href="/core#architecture">Architecture</Link>
+              <Link href="/core">Core overview</Link>
             </li>
           </ul>
         </div>

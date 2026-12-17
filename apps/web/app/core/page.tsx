@@ -110,18 +110,18 @@ export default function CorePage() {
         <span className="meta-pill">offline by default</span>
       </div>
 
-      <ol className="core-features">
+      <ol className="feature-list">
         {features.map((feature, index) => (
-          <li className="core-feature" key={feature.title}>
-            <span className="core-feature-num">
+          <li className="feature-row" key={feature.title}>
+            <span className="feature-num">
               {String(index + 1).padStart(2, "0")}
             </span>
-            <div className="core-feature-copy">
-              <h2 className="core-feature-title">{feature.title}</h2>
-              <p className="core-feature-desc">{feature.description}</p>
+            <div className="feature-copy">
+              <h2 className="feature-title">{feature.title}</h2>
+              <p className="feature-desc">{feature.description}</p>
             </div>
-            <div className="core-feature-purpose">
-              <span className="core-feature-label">Purpose</span>
+            <div className="feature-purpose">
+              <span className="feature-label">Purpose</span>
               <p>{feature.purpose}</p>
             </div>
           </li>

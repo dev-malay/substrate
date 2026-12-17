@@ -13,9 +13,6 @@ export function SiteHeader() {
         </nav>
         <div className="header-actions">
           <ThemeToggle />
-          <Link className="link-ghost header-ghost" href="/core#api">
-            API
-          </Link>
           <Link className="link-solid" href="/demo">
             Start demo
           </Link>
