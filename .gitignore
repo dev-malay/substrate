@@ -36,3 +36,6 @@ yarn-error.log*
 # Misc
 .DS_Store
 *.pem
+
+# Playground runner state (real Raft logs for the local three-node cluster)
+.playground/
