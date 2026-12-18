@@ -18,6 +18,8 @@ import {
   addFact,
   addMessage,
   deleteSession,
+  getFacts,
+  listMessages,
   sessionExists,
   sessions,
 } from "./store.js";
@@ -36,7 +38,7 @@ import { coreDelete } from "./stores/core.js";
 import { stDelete, stTrim } from "./stores/shortTerm.js";
 import { vectors } from "./stores/vectors.js";
 import { handleFeedback } from "./adaptive/handler.js";
-import { deleteSessionScores } from "./adaptive/scoring.js";
+import { deleteSessionScores, scoresFor } from "./adaptive/scoring.js";
 import { handleOvl } from "./ovl/handler.js";
 import { deleteSessionOvl } from "./ovl/store.js";
 import { metrics, renderMetrics } from "./metrics.js";
@@ -138,6 +140,37 @@ Bun.serve({
       return new Response(null, { status: 200 });
     }
 
+    if (method === "GET" && path === "/info") {
+      return Response.json({
+        embeddings: { provider: embedder.name, model: embedder.model },
+        knowledge_extractor: {
+          provider: knowledgeExtractor.name,
+          model: knowledgeExtractor.model,
+        },
+        summarizer: { provider: summarizer.name, model: summarizer.model },
+        cluster: config.nodeId !== null
+          ? {
+              node_id: config.nodeId,
+              peers: config.peers.map((p) => ({ id: p.id, http_addr: p.httpAddr })),
+            }
+          : null,
+        config: {
+          short_term_count: config.shortTermCount,
+          consolidation_threshold: config.consolidationThreshold,
+          consolidation_target_window: config.consolidationTargetWindow,
+          max_tokens_default: config.tokenBudgetDefault,
+          similarity_threshold: config.similarityThresholdDefault,
+          top_k_default: config.topKDefault,
+          retrieval_learning_rate: config.retrievalLearningRate,
+          retrieval_feedback_weight: config.retrievalFeedbackWeight,
+          retrieval_context_ttl_secs: config.retrievalContextTtlSecs,
+          embedding_max_concurrency: config.embeddingMaxConcurrency,
+          knowledge_max_workers: config.knowledgeMaxWorkers,
+          consolidation_max_workers: config.consolidationMaxWorkers,
+        },
+      });
+    }
+
     if (method === "GET" && path === "/metrics") {
       const node = getRaftNode();
       metrics.raftTerm.set(node ? node.term : 0);
@@ -216,6 +249,12 @@ Bun.serve({
 
     if (parts.length === 3 && parts[0] === "sessions" && parts[2] === "messages") {
       const sessionId = parts[1] || "";
+      if (method === "GET") {
+        return Response.json({
+          session_id: sessionId,
+          messages: listMessages(sessionId),
+        });
+      }
       if (method !== "POST") return notFound("not found");
       if (!sessionExists(sessionId) && !sessions.has(sessionId)) {
         sessions.set(sessionId, { id: sessionId, createdAt: new Date().toISOString() });
@@ -284,6 +323,21 @@ Bun.serve({
       return Response.json({ context: recent.context, query_id: recent.query_id });
     }
 
+    if (parts.length === 3 && parts[0] === "sessions" && parts[2] === "memories") {
+      const sessionId = parts[1] || "";
+      if (method !== "GET") return notFound("not found");
+      const scores = scoresFor(sessionId);
+      const memories = vectors
+        .list(sessionId)
+        .map((m) => ({
+          memory_id: m.memoryId,
+          text: m.text,
+          score: scores.get(m.memoryId) ?? 0,
+        }))
+        .sort((a, b) => b.score - a.score);
+      return Response.json({ session_id: sessionId, memories });
+    }
+
     if (parts.length === 3 && parts[0] === "sessions" && parts[2] === "search") {
       const sessionId = parts[1] || "";
       if (method !== "POST") return notFound("not found");
@@ -313,6 +367,7 @@ Bun.serve({
 
     if (parts.length === 3 && parts[0] === "sessions" && parts[2] === "core-memory") {
       const sessionId = parts[1] || "";
+      if (method === "GET") return Response.json({ facts: getFacts(sessionId) });
       if (method !== "PUT") return notFound("not found");
 
       let body: { fact?: string };
