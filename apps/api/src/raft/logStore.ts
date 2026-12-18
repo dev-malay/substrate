@@ -52,6 +52,10 @@ export class LogStore {
     }))
   }
 
+  truncateFrom(index: number) {
+    this.db.run("DELETE FROM entries WHERE idx >= ?", [index]);
+  }
+
   lastIndex(): number {
     const row = this.db.query("SELECT MAX(idx) AS m FROM entries").get() as {
       m: number | null;

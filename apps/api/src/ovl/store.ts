@@ -73,6 +73,10 @@ export function attachAction(a: Action): boolean {
   return true;
 }
 
+export function hasOutcome(decisionId: string): boolean {
+  return outcomes.has(decisionId);
+}
+
 export function recordOutcome(o: Outcome): boolean {
   const d = decisions.get(o.decision_id);
   if (!d || outcomes.has(o.decision_id)) return false;

@@ -7,6 +7,8 @@ import { metrics } from "../metrics.js";
 import { reweightFromOutcome } from "./reweight.js";
 import {
   attachAction,
+  getDecision,
+  hasOutcome,
   memoryReliability,
   outcomeStats,
   recordDecision,
@@ -14,19 +16,32 @@ import {
   sessionDecisions,
 } from "./store.js";
 
-async function writeOrDirect(path: string, cmd: MemoryCommand): Promise<Response | null> {
+type WriteResult =
+  | { kind: "local" }
+  | { kind: "raft" }
+  | { kind: "response"; response: Response };
+
+async function writeOrDirect(path: string, cmd: MemoryCommand): Promise<WriteResult> {
   const node = getRaftNode();
-  if (!node) return null;
+  if (!node) return { kind: "local" };
   try {
     await node.clientWrite(cmd);
-    return null;
+    return { kind: "raft" };
   } catch (e) {
     if (e instanceof ForwardToLeader) {
       const target = clusterWriteRedirect(path);
-      if (target) return target;
-      return Response.json({ error: "no leader" }, { status: 503 });
+      if (target) return { kind: "response", response: target };
+      return {
+        kind: "response",
+        response: Response.json({ error: "no leader" }, { status: 503 }),
+      };
     }
-    if (e instanceof NoLeader) return Response.json({ error: "no leader" }, { status: 503 });
+    if (e instanceof NoLeader) {
+      return {
+        kind: "response",
+        response: Response.json({ error: "no leader" }, { status: 503 }),
+      };
+    }
     throw e;
   }
 }
@@ -88,9 +103,11 @@ export async function handleOvl(req: Request, url: URL): Promise<Response | null
       kind: "RecordDecision",
       decision,
     });
-    if (routed) return routed;
-    recordDecision(decision);
-    metrics.ovlDecisions.inc();
+    if (routed.kind === "response") return routed.response;
+    if (routed.kind === "local") {
+      recordDecision(decision);
+      metrics.ovlDecisions.inc();
+    }
     return Response.json({ decision_id: id }, { status: 201 });
   }
 
@@ -109,6 +126,7 @@ export async function handleOvl(req: Request, url: URL): Promise<Response | null
     if (typeof body.kind !== "string" || body.kind.trim().length === 0) {
       return Response.json({ error: "unprocessable" }, { status: 422 });
     }
+    if (!getDecision(decisionId)) return notFound("decision not found");
     const action = {
       decision_id: decisionId,
       kind: body.kind.trim(),
@@ -116,8 +134,10 @@ export async function handleOvl(req: Request, url: URL): Promise<Response | null
       executed_at: new Date().toISOString(),
     };
     const routed = await writeOrDirect(url.pathname, { kind: "AttachAction", action });
-    if (routed) return routed;
-    if (!attachAction(action)) return notFound("decision not found");
+    if (routed.kind === "response") return routed.response;
+    if (routed.kind === "local" && !attachAction(action)) {
+      return notFound("decision not found");
+    }
     return Response.json({ ok: true });
   }
 
@@ -137,6 +157,9 @@ export async function handleOvl(req: Request, url: URL): Promise<Response | null
     if (typeof body.success !== "boolean") {
       return Response.json({ error: "unprocessable" }, { status: 422 });
     }
+    const decision = getDecision(decisionId);
+    if (!decision) return notFound("decision not found");
+    if (hasOutcome(decisionId)) return badRequest("outcome already recorded");
     const outcome = {
       decision_id: decisionId,
       success: body.success,
@@ -146,12 +169,11 @@ export async function handleOvl(req: Request, url: URL): Promise<Response | null
       recorded_at: new Date().toISOString(),
     };
     const routed = await writeOrDirect(url.pathname, { kind: "RecordOutcome", outcome });
-    if (routed) return routed;
-    if (!recordOutcome(outcome)) {
-      const existing = sessionDecisions(sessionId).find((d) => d.id === decisionId);
-      if (!existing) return notFound("decision not found");
-      return badRequest("outcome already recorded");
+    if (routed.kind === "response") return routed.response;
+    if (routed.kind === "raft") {
+      return Response.json({ ok: true, reweighted: decision.memory_ids.length });
     }
+    if (!recordOutcome(outcome)) return badRequest("outcome already recorded");
     const reweighted = reweightFromOutcome(decisionId, outcome.success);
     metrics.ovlOutcomes.inc({ success: String(outcome.success) });
     metrics.ovlReweights.inc({}, reweighted);
