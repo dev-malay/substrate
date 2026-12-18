@@ -162,18 +162,24 @@ export class RaftNode {
   private async replicateTo(pid: NodeId) {
     const client = this.clients.get(pid);
     if (!client || this.role !== "leader") return;
-    const next = this.nextIndex.get(pid) ?? 1;
-    const prev = next > 1 ? this.store.get(next - 1) : undefined;
-    const prevLogId: LogId = prev ? prev.logId : { term: 0, index: 0 };
-    const entries = this.store.entriesIn(next - 1, next + 99);
-    try {
-      const res = await client.appendEntries(
-        this.term,
-        this.id,
-        prevLogId,
-        entries,
-        this.commitIndex
-      );
+    for (let attempt = 0; attempt < 128; attempt += 1) {
+      if (this.role !== "leader") return;
+      const next = this.nextIndex.get(pid) ?? 1;
+      const prev = next > 1 ? this.store.get(next - 1) : undefined;
+      const prevLogId: LogId = prev ? prev.logId : { term: 0, index: 0 };
+      const entries = this.store.entriesIn(next - 1, next + 99);
+      let res: { term: number; success: boolean; conflictIndex: number };
+      try {
+        res = await client.appendEntries(
+          this.term,
+          this.id,
+          prevLogId,
+          entries,
+          this.commitIndex
+        );
+      } catch {
+        return;
+      }
       if (res.term > this.term) {
         this.term = res.term;
         this.role = "follower";
@@ -186,14 +192,15 @@ export class RaftNode {
       }
       if (res.success) {
         const lastSent = entries.length > 0 ? entries[entries.length - 1]!.logId.index : next - 1;
-        this.nextIndex.set(pid, lastSent + 1);
-        this.matchIndex.set(pid, lastSent);
+        this.nextIndex.set(pid, Math.max(next, lastSent + 1));
+        this.matchIndex.set(pid, Math.max(this.matchIndex.get(pid) ?? 0, lastSent));
         this.advanceCommit();
-      } else {
-        this.nextIndex.set(pid, Math.max(1, res.conflictIndex || next - 1));
-        await this.replicateTo(pid);
+        return;
       }
-    } catch {
+      const hinted = res.conflictIndex > 0 && res.conflictIndex < next ? res.conflictIndex : next - 1;
+      const nextTry = Math.max(1, Math.min(hinted, next - 1));
+      if (nextTry >= next) return;
+      this.nextIndex.set(pid, nextTry);
     }
   }
 
@@ -337,12 +344,11 @@ export class RaftNode {
 
     for (const e of entries) {
       const existing = this.store.get(e.logId.index);
-      if (existing && existing.logId.term !== e.logId.term) {
-        this.store.purge(this.store.lastIndex(), e.logId.index);
+      if (existing && existing.logId.term === e.logId.term) continue;
+      if (existing || this.store.lastIndex() >= e.logId.index) {
+        this.store.truncateFrom(e.logId.index);
       }
-      if (!this.store.get(e.logId.index)) {
-        this.store.append(e.logId.term, e.command);
-      }
+      this.store.append(e.logId.term, e.command);
     }
     if (leaderCommit > this.commitIndex) {
       this.commitIndex = Math.min(leaderCommit, this.store.lastIndex());

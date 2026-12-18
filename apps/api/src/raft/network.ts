@@ -47,10 +47,15 @@ export function makeRaftClient(addr: string): RaftClient {
   const client = new svc(addr, grpc.credentials.createInsecure());
   const call = <T>(method: string, req: unknown): Promise<T> =>
     new Promise((resolve, reject) => {
-      client[method](req, (err: Error | null, res: T) => {
-        if (err) reject(err);
-        else resolve(res);
-      });
+      client[method](
+        req,
+        new grpc.Metadata(),
+        { deadline: Date.now() + 3000 },
+        (err: Error | null, res: T) => {
+          if (err) reject(err);
+          else resolve(res);
+        },
+      );
     });
   return {
     async vote(term, candidateId, lastLogId) {
