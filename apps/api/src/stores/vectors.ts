@@ -35,6 +35,14 @@ export class InMemoryVectorStore {
     this.items.set(messageId, { sessionId, text, vector });
   }
 
+  list(sessionId: string): Array<{ memoryId: string; text: string }> {
+    const out: Array<{ memoryId: string; text: string }> = [];
+    for (const [memoryId, item] of this.items) {
+      if (item.sessionId === sessionId) out.push({ memoryId, text: item.text });
+    }
+    return out;
+  }
+
   search(sessionId: string, query: number[], topK: number): ScoredHit[] {
     if (this.dimension !== 0 && query.length !== this.dimension) {
       throw new StoreError("dimension mismatch");

@@ -19,6 +19,13 @@ export async function handleGlobal(req: Request, url: URL): Promise<Response | n
   const method = req.method.toUpperCase();
 
   if (parts[0] === "sessions" && parts[2] === "visibility" && parts.length === 3) {
+    if (method === "GET") {
+      const sessionId = parts[1] || "";
+      return Response.json({
+        session_id: sessionId,
+        visibility: visibility.get(sessionId) || "Private",
+      });
+    }
     if (method !== "PUT") return null;
     let body: { visibility?: string };
     try {
