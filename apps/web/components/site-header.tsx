@@ -10,6 +10,7 @@ export function SiteHeader() {
         <nav className="header-nav" aria-label="Main navigation">
           <Link href="/core">Core</Link>
           <Link href="/demo">Demo</Link>
+          <Link href="/playground">Playground</Link>
         </nav>
         <div className="header-actions">
           <ThemeToggle />
