@@ -177,7 +177,7 @@ One node elects itself leader within a second. Writes to followers return `307`.
 | `CLUSTER_HTTP_PEERS` | _(empty)_ | Comma list `id:httpUrl` for `307` targets |
 | `REDIS_URL` | `redis://localhost:6379` | Reserved for Redis-backed stores |
 | `LANCE_DB_PATH` | `./data/lancedb` | Reserved for LanceDB vectors |
-| `EMBEDDING_PROVIDER` | `mock` | `mock` (free, offline) or `openai` (paid key) |
+| `EMBEDDING_PROVIDER` | `mock` | `mock` (free, offline), `gemini`, or `openai` |
 | `OPENAI_API_KEY` | _(empty)_ | Required only for `openai` provider |
 | `OPENAI_BASE_URL` | `https://api.openai.com` | Override for compatible endpoints |
 | `EMBEDDING_DIMENSION` | `1536` | Vector size, must match provider output |
@@ -190,6 +190,62 @@ One node elects itself leader within a second. Writes to followers return `307`.
 | `RETRIEVAL_CANDIDATE_MULTIPLIER` | `2` | Widening factor before threshold |
 | `RETRIEVAL_FEEDBACK_WEIGHT` | `1.0` | Learned-score weight (adaptive phase) |
 | `RETRIEVAL_CONTEXT_TTL_SECS` | `300` | Query record expiry |
+| `KNOWLEDGE_EXTRACTOR` | `mock` | Entity/relationship extractor: `gemini`, `openai`, or `mock` |
+| `SUMMARIZER` | `mock` | Session summarizer: `gemini`, `openai`, or `mock` |
+| `GEMINI_API_KEY` | _(empty)_ | Required for `gemini` providers |
+| `CHAT_MODEL` | provider default | Chat model used by the playground proxy |
+
+---
+
+## Playground
+
+The playground is a prompt-first lab served by the web app at `/playground`. It drives the real Substrate API against a live three-node Raft cluster and real inference providers. There are no mock providers, canned model responses, or fake embeddings in this flow.
+
+### Quickstart
+
+```bash
+git clone <repo-url> substrate
+cd substrate
+bun install
+
+# Configure real providers in apps/api/.env
+cp apps/api/.env.example apps/api/.env
+# Edit apps/api/.env and set GEMINI_API_KEY. The Gemini provider settings are
+# already filled in by the example file. The file is gitignored.
+
+bun run playground
+```
+
+Open `http://localhost:3100/playground`.
+
+If `apps/api/.env` is missing provider settings, `bun run playground` prompts for your Gemini key in the terminal and saves it to the gitignored `apps/api/.env` (when run interactively). The key is only read server-side by the API and the playground chat proxy; it never reaches the browser bundle or the chat UI.
+
+### What the runner does
+
+`bun run playground` runs `scripts/playground.ts`, which:
+
+- Starts a real three-node Raft cluster on API ports `3200`, `3201`, `3202` and gRPC ports `9201`, `9202`, `9203`, with Raft logs under the gitignored `.playground/raft` directory.
+- Starts a local control server on `127.0.0.1:3199` for node stop/start/restart actions and cluster status.
+- Reuses the web app already running on `http://localhost:3100`, or starts it from `apps/web`.
+- Lowers `CONSOLIDATION_THRESHOLD` to `4` and `CONSOLIDATION_TARGET_WINDOW` to `2` by default so summarization is quick to trigger.
+- Opens the playground in your browser. Pass `--no-open` to skip that.
+- Refuses to start with mock providers. Use `--allow-mock` only when you explicitly want an offline mock run.
+
+Your own single-node API on `:3000` is not touched.
+
+### What you can try
+
+Type prompts in plain language. The playground routes each prompt to real API calls and updates the inspector panels:
+
+- Teach facts, ask questions with memory, pin core facts, and compare answers with and without Substrate context.
+- Assemble context, inspect recalled memories, and search vectors by similarity.
+- Extract and explore the session or global knowledge graph, inspect entities, find paths, view provenance sources, and check conflicts.
+- Share a session to global memory or make it private again.
+- Apply positive or negative feedback to a memory and watch its score move.
+- Record a decision, attach actions, close the outcome loop, and inspect decisions and reliability.
+- Compact working messages into summaries, then inspect summaries and working memory.
+- Create checkpoints and inspect state, diff, and history at an index or checkpoint.
+- View cluster status, metrics, logs, and provider info; stop and restart the leader; send a write through a follower and verify replication across online nodes.
 
 ---
 
