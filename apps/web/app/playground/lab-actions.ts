@@ -39,8 +39,10 @@ import {
   traceOf,
 } from "./api";
 import {
+  clusterMajority,
   matchMemory,
   parseContext,
+  settledClusterLeader,
   summarizeClusterStatus,
   truncate,
   wait,
@@ -49,6 +51,7 @@ import type { PromptIntent } from "./prompt-router";
 import type {
   CallEnvelope,
   CallTrace,
+  ClusterNodeView,
   ContextSnapshot,
   ControlStatus,
   Decision,
@@ -305,17 +308,41 @@ function clusterCard(
   };
 }
 
+const STOP_SETTLE_TIMEOUT_MS = 10000;
+const JOIN_SETTLE_TIMEOUT_MS = 20000;
+const SETTLE_POLL_MS = 450;
+
+type SettledCluster = {
+  status: ControlStatus;
+  settled: boolean;
+  leader: ClusterNodeView | null;
+};
+
 async function waitForLeaderSettled(
   ctx: LabContext,
   timeoutMs: number,
-): Promise<ControlStatus> {
+): Promise<SettledCluster> {
   const deadline = Date.now() + timeoutMs;
   let status = await ctx.refreshStatus();
+  let previousLeaderId: number | null = null;
+  let previousTerm: number | null = null;
   for (;;) {
-    const online = status.nodes.filter((node) => node.online);
-    const leader = online.find((node) => node.cluster?.role === "leader");
-    if (leader || online.length < 2 || Date.now() >= deadline) return status;
-    await wait(450);
+    const leader = settledClusterLeader(status);
+    if (leader && leader.cluster) {
+      if (previousLeaderId === leader.id && previousTerm === leader.cluster.term) {
+        return { status, settled: true, leader };
+      }
+      previousLeaderId = leader.id;
+      previousTerm = leader.cluster.term;
+    } else {
+      previousLeaderId = null;
+      previousTerm = null;
+    }
+    const activeCount = status.nodes.filter((node) => node.online || node.running).length;
+    if (activeCount < clusterMajority(status) || Date.now() >= deadline) {
+      return { status, settled: false, leader: null };
+    }
+    await wait(SETTLE_POLL_MS);
     status = await ctx.refreshStatus();
   }
 }
@@ -1081,13 +1108,14 @@ export async function runLabIntent(intent: LabIntent, ctx: LabContext): Promise<
       ctx.stage(`Stopping leader node ${leader.id} on port ${leader.port}`);
       await controlNodeAction(leader.id, "stop");
       ctx.stage("Waiting for the remaining majority to elect a new leader");
-      const after = await waitForLeaderSettled(ctx, 9000);
+      const settled = await waitForLeaderSettled(ctx, STOP_SETTLE_TIMEOUT_MS);
+      const after = settled.status;
       const summary = summarizeClusterStatus(after);
-      const newLeader = summary.leader;
+      const newLeader = settled.settled ? settled.leader : null;
       ctx.showTab("cluster");
       const body = newLeader
         ? `Node ${leader.id} is down. The surviving majority elected node ${newLeader.id} at term ${newLeader.cluster?.term ?? "?"}, so writes keep flowing.`
-        : `Node ${leader.id} is down, but no new leader has appeared yet.`;
+        : `Node ${leader.id} is down, but the remaining nodes have not settled on a consistent leader yet. Refresh cluster status in a moment.`;
       return {
         intent: "stopLeader",
         tone: newLeader ? "green" : "amber",
@@ -1122,20 +1150,21 @@ export async function runLabIntent(intent: LabIntent, ctx: LabContext): Promise<
       ctx.stage(`Restarting leader node ${leader.id} on port ${leader.port}`);
       await controlNodeAction(leader.id, "restart");
       ctx.stage("Waiting for the cluster to settle");
-      const after = await waitForLeaderSettled(ctx, 9000);
+      const settled = await waitForLeaderSettled(ctx, JOIN_SETTLE_TIMEOUT_MS);
+      const after = settled.status;
       const summary = summarizeClusterStatus(after);
-      const newLeader = summary.leader;
+      const newLeader = settled.settled ? settled.leader : null;
       ctx.showTab("cluster");
       const kept = newLeader && newLeader.id === leader.id;
       return {
         intent: "restartLeader",
-        tone: summary.tone,
+        tone: newLeader ? summary.tone : "amber",
         title: `Restarted leader node ${leader.id}`,
         body: newLeader
           ? kept
             ? `Node ${leader.id} came back healthy and leads again at term ${newLeader.cluster?.term ?? "?"}.`
             : `Node ${leader.id} is back online. The cluster elected node ${newLeader.id} at term ${newLeader.cluster?.term ?? "?"}.`
-          : `Node ${leader.id} restarted, but no leader is visible yet.`,
+          : `Node ${leader.id} restarted, but the cluster has not settled on one consistent leader yet. Refresh cluster status in a moment.`,
         data: {
           kind: "cluster",
           status: after,
@@ -1170,17 +1199,22 @@ export async function runLabIntent(intent: LabIntent, ctx: LabContext): Promise<
         ctx.stage(`Stopping node ${id} on port ${target.port}`);
         await controlNodeAction(id, "stop");
         ctx.stage("Checking cluster health after the stop");
-        const after = await waitForLeaderSettled(ctx, 9000);
+        const settled = await waitForLeaderSettled(ctx, STOP_SETTLE_TIMEOUT_MS);
+        const after = settled.status;
         ctx.showTab("cluster");
         const summary = summarizeClusterStatus(after);
+        const onlineCount = after.nodes.filter((node) => node.online).length;
+        const body = settled.settled
+          ? summary.note || summary.headline
+          : onlineCount < clusterMajority(after)
+            ? `Node ${id} is stopped. Only ${onlineCount} of ${after.nodes.length} nodes are online, so Raft has no majority. Start a node to restore quorum.`
+            : `Node ${id} is stopped, but the remaining nodes have not settled on a consistent leader yet. Refresh cluster status in a moment.`;
         return clusterCard(
           "stopNode",
           `Stopped node ${id}`,
-          summary.leader
-            ? summary.note
-            : "The cluster no longer has a leader. Start another node to restore a majority.",
+          body,
           after,
-          summary.tone,
+          settled.settled ? summary.tone : onlineCount < clusterMajority(after) ? "red" : "amber",
         );
       }
       if (intent.type === "startNode") {
@@ -1196,37 +1230,53 @@ export async function runLabIntent(intent: LabIntent, ctx: LabContext): Promise<
         }
         ctx.stage(`Starting node ${id} on port ${target.port}`);
         await controlNodeAction(id, "start");
-        ctx.stage("Waiting for the node to join the cluster");
-        const after = await waitForLeaderSettled(ctx, 9000);
+        ctx.stage(`Waiting for node ${id} to rejoin the Raft group`);
+        const settled = await waitForLeaderSettled(ctx, JOIN_SETTLE_TIMEOUT_MS);
+        const after = settled.status;
         ctx.showTab("cluster");
         const summary = summarizeClusterStatus(after);
-        const joined = after.nodes.find((node) => node.id === id)?.online;
-        return clusterCard(
-          "startNode",
-          `Started node ${id}`,
-          joined
-            ? "The control server reports the node is healthy and back in the Raft group."
-            : "The process started, but it has not reported cluster health yet. Refresh cluster status in a moment.",
-          after,
-          joined ? summary.tone : "amber",
-        );
+        const targetAfter = after.nodes.find((node) => node.id === id);
+        const joined = Boolean(targetAfter?.online);
+        const body =
+          settled.settled && joined
+            ? `Node ${id} is healthy and back in the Raft group: node ${settled.leader?.id ?? "?"} leads at term ${settled.leader?.cluster?.term ?? "?"}.`
+            : joined
+              ? `Node ${id} is online, but the cluster is still converging on one leader and log position. Refresh cluster status in a moment.`
+              : targetAfter?.running
+                ? "The process started, but it has not reported cluster health yet. Refresh cluster status in a moment."
+                : "The node is not running after the start request. Check the cluster logs, then try again.";
+        const tone =
+          settled.settled && joined
+            ? summary.tone
+            : joined || targetAfter?.running
+              ? "amber"
+              : "red";
+        return clusterCard("startNode", `Started node ${id}`, body, after, tone);
       }
       ctx.stage(`Restarting node ${id} on port ${target.port}`);
       await controlNodeAction(id, "restart");
-      ctx.stage("Waiting for the node to rejoin");
-      const after = await waitForLeaderSettled(ctx, 9000);
+      ctx.stage(`Waiting for node ${id} to rejoin the Raft group`);
+      const settled = await waitForLeaderSettled(ctx, JOIN_SETTLE_TIMEOUT_MS);
+      const after = settled.status;
       ctx.showTab("cluster");
       const summary = summarizeClusterStatus(after);
-      const joined = after.nodes.find((node) => node.id === id)?.online;
-      return clusterCard(
-        "restartNode",
-        `Restarted node ${id}`,
-        joined
-          ? "The node stopped, started again, and reports healthy."
-          : "The node restarted, but it has not reported cluster health yet. Refresh cluster status in a moment.",
-        after,
-        joined ? summary.tone : "amber",
-      );
+      const targetAfter = after.nodes.find((node) => node.id === id);
+      const joined = Boolean(targetAfter?.online);
+      const body =
+        settled.settled && joined
+          ? `Node ${id} restarted and agrees with the Raft group: node ${settled.leader?.id ?? "?"} leads at term ${settled.leader?.cluster?.term ?? "?"}.`
+          : joined
+            ? `Node ${id} is online after the restart, but the cluster is still converging on one leader and log position. Refresh cluster status in a moment.`
+            : targetAfter?.running
+              ? "The node restarted, but it has not reported cluster health yet. Refresh cluster status in a moment."
+              : "The node is not running after the restart. Check the cluster logs, then try again.";
+      const tone =
+        settled.settled && joined
+          ? summary.tone
+          : joined || targetAfter?.running
+            ? "amber"
+            : "red";
+      return clusterCard("restartNode", `Restarted node ${id}`, body, after, tone);
     }
 
     case "replicationCheck":
