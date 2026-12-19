@@ -340,15 +340,45 @@ export function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export function clusterMajority(status: ControlStatus): number {
+  return Math.floor(status.nodes.length / 2) + 1;
+}
+
+export function settledClusterLeader(
+  status: ControlStatus,
+): ControlStatus["nodes"][number] | null {
+  const active = status.nodes.filter((node) => node.online || node.running);
+  if (active.length < clusterMajority(status)) return null;
+  if (active.some((node) => !node.online || !node.cluster)) return null;
+  const leaders = active.filter((node) => node.cluster?.role === "leader");
+  if (leaders.length !== 1) return null;
+  const leader = leaders[0];
+  if (!leader?.cluster) return null;
+  const term = leader.cluster.term;
+  const applied = leader.cluster.last_applied_index;
+  const agreed = active.every((node) => {
+    const cluster = node.cluster;
+    if (!cluster) return false;
+    return (
+      cluster.leader_id === leader.id &&
+      cluster.term === term &&
+      cluster.last_applied_index >= applied
+    );
+  });
+  return agreed ? leader : null;
+}
+
 export function summarizeClusterStatus(status: ControlStatus): {
   headline: string;
   note?: string;
   tone: Tone;
   leader: ControlStatus["nodes"][number] | null;
 } {
+  const total = status.nodes.length;
+  const majority = clusterMajority(status);
   const online = status.nodes.filter((node) => node.online);
-  const leader = online.find((node) => node.cluster?.role === "leader") || null;
   const onlineCount = online.length;
+  const rawLeader = online.find((node) => node.cluster?.role === "leader") || null;
   if (onlineCount === 0) {
     return {
       headline: "All cluster nodes are offline.",
@@ -357,31 +387,52 @@ export function summarizeClusterStatus(status: ControlStatus): {
       leader: null,
     };
   }
-  if (!leader) {
+  if (onlineCount < majority) {
+    const needed = majority - onlineCount;
     return {
-      headline: `${onlineCount} of ${status.nodes.length} nodes online, waiting for a leader.`,
-      note:
-        onlineCount >= 2
-          ? "A majority is online, so an election should finish in a moment."
-          : "Raft needs at least 2 of 3 nodes online to elect a leader.",
+      headline: `${onlineCount} of ${total} nodes online. Raft has no majority, so writes cannot commit.`,
+      note: `Start ${needed === 1 ? "one more node" : `${needed} more nodes`} to restore quorum.`,
+      tone: "red",
+      leader: null,
+    };
+  }
+  if (!rawLeader || !rawLeader.cluster) {
+    return {
+      headline: `${onlineCount} of ${total} nodes online, waiting for a leader.`,
+      note: "A majority is online, so an election should finish in a moment.",
       tone: "amber",
       leader: null,
     };
   }
-  const cluster = leader.cluster;
-  const term = cluster ? cluster.term : 0;
-  const commit = cluster ? cluster.last_applied_index : 0;
-  if (onlineCount === status.nodes.length) {
+  const settledLeader = settledClusterLeader(status);
+  if (!settledLeader) {
+    const starting = status.nodes.filter(
+      (node) => (node.running || node.online) && (!node.online || !node.cluster),
+    );
+    const reason =
+      starting.length > 0
+        ? `Node ${starting.map((node) => node.id).join(", ")} ${starting.length === 1 ? "is" : "are"} still joining the cluster.`
+        : "The nodes have not agreed on the same leader, term, and log position yet.";
     return {
-      headline: `Node ${leader.id} leads at term ${term}, commit index ${commit}. All ${status.nodes.length} nodes online.`,
+      headline: `Node ${rawLeader.id} leads at term ${rawLeader.cluster.term}, but the cluster is still converging.`,
+      note: `${reason} Refresh cluster status in a moment.`,
+      tone: "amber",
+      leader: rawLeader,
+    };
+  }
+  const term = rawLeader.cluster.term;
+  const commit = rawLeader.cluster.last_applied_index;
+  if (onlineCount === total) {
+    return {
+      headline: `Node ${rawLeader.id} leads at term ${term}, commit index ${commit}. All ${total} nodes online.`,
       tone: "green",
-      leader,
+      leader: rawLeader,
     };
   }
   return {
-    headline: `Node ${leader.id} leads at term ${term}, commit index ${commit}.`,
-    note: `${onlineCount} of ${status.nodes.length} nodes online. A majority is still available.`,
+    headline: `Node ${rawLeader.id} leads at term ${term}, commit index ${commit}.`,
+    note: `${onlineCount} of ${total} nodes online. A majority is still available.`,
     tone: "amber",
-    leader,
+    leader: rawLeader,
   };
 }

@@ -9,7 +9,7 @@ import {
   resetCluster,
   traceOf,
 } from "./api";
-import { summarizeClusterStatus, shortId, wait } from "./format";
+import { settledClusterLeader, shortId, summarizeClusterStatus, wait } from "./format";
 import {
   createSessionWithRetry,
   runChatIntent,
@@ -464,29 +464,41 @@ export function PlaygroundApp() {
         await resetCluster();
         patchPending({ stage: "Waiting for the cluster to elect a fresh leader" });
         let status: ControlStatus | null = null;
-        const deadline = Date.now() + 15000;
+        let stableLeaderId: number | null = null;
+        let stableTerm: number | null = null;
+        const deadline = Date.now() + 20000;
         for (;;) {
           try {
             status = await refreshControl();
           } catch {
             status = null;
           }
-          const hasLeader = Boolean(
-            status && status.nodes.some((node) => node.online && node.cluster?.role === "leader"),
-          );
-          if (hasLeader || Date.now() >= deadline) break;
-          await wait(500);
+          const leader = status ? settledClusterLeader(status) : null;
+          if (leader?.cluster) {
+            if (stableLeaderId === leader.id && stableTerm === leader.cluster.term) break;
+            stableLeaderId = leader.id;
+            stableTerm = leader.cluster.term;
+          } else {
+            stableLeaderId = null;
+            stableTerm = null;
+          }
+          if (Date.now() >= deadline) break;
+          await wait(450);
         }
         patchPending({ stage: "Creating a fresh session" });
         const id = await createSessionWithRetry(40, 500);
         const summary = status ? summarizeClusterStatus(status) : null;
+        const settled = Boolean(status && settledClusterLeader(status));
         resetSessionUi(id, true, resultCard({
           intent: "resetCluster",
-          tone: summary && summary.tone === "red" ? "amber" : summary?.tone || "amber",
+          tone: settled && summary ? summary.tone : summary?.tone === "red" ? "amber" : summary?.tone || "amber",
           title: "Cluster reset complete",
-          body: summary
-            ? summary.headline
-            : "The reset was accepted. The nodes are coming back online and the fresh session is ready.",
+          body:
+            settled && summary
+              ? summary.headline
+              : summary
+                ? `The reset finished, but the cluster has not settled yet. ${summary.headline}`
+                : "The reset was accepted. The nodes are coming back online and the fresh session is ready.",
           data: { kind: "session", action: "reset", sessionId: id },
         }));
         void refreshControl().catch(() => undefined);
