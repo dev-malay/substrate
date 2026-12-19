@@ -30,49 +30,65 @@ import {
 } from "./DataViews";
 import { Icon, type IconName } from "./icons";
 
-function roleTone(node: ClusterNodeView): Tone {
-  if (!node.online) return "red";
-  const role = node.cluster?.role;
-  if (role === "leader") return "green";
-  if (role === "candidate") return "amber";
-  return "blue";
-}
-
-function roleLabel(node: ClusterNodeView): string {
-  if (node.online && node.cluster) return node.cluster.role;
-  if (node.running) return "starting";
-  return "offline";
+export function clusterNodeRole(node: ClusterNodeView): { label: string; tone: Tone } {
+  if (node.online && node.cluster) {
+    const role = node.cluster.role;
+    const tone: Tone = role === "leader" ? "green" : role === "candidate" ? "amber" : "blue";
+    return { label: role, tone };
+  }
+  if (node.running) return { label: "starting", tone: "amber" };
+  return { label: "offline", tone: "red" };
 }
 
 export function NodeGrid({ nodes }: { nodes: ClusterNodeView[] }) {
   return (
     <div className="pg-node-grid">
       {nodes.map((node) => {
-        const role = roleLabel(node);
-        const tone = roleTone(node);
+        const role = clusterNodeRole(node);
         return (
-          <div key={node.id} className={`pg-node-card ${toneClass(tone)}`}>
+          <article key={node.id} className="pg-node-card">
             <div className="pg-node-head">
-              <span className="pg-node-name">Node {node.id}</span>
-              <span className={`pg-pill ${toneClass(tone)}`}>{role}</span>
+              <span className="pg-node-title">
+                <span className={`pg-status-dot ${toneClass(role.tone)}`} aria-hidden="true" />
+                <span className="pg-node-name">Node {node.id}</span>
+              </span>
+              <span className={`pg-pill ${toneClass(role.tone)}`}>{role.label}</span>
             </div>
-            <div className="pg-node-meta">
-              <span>http :{node.port}</span>
-              <span>grpc :{node.grpc_port}</span>
-              {node.pid ? <span>pid {node.pid}</span> : <span>not running</span>}
-            </div>
-            {node.cluster ? (
-              <div className="pg-node-stats">
-                <span>term {node.cluster.term}</span>
-                <span>commit {node.cluster.last_applied_index}</span>
-                <span>leader {node.cluster.leader_id ?? "none"}</span>
+            <dl className="pg-node-spec">
+              <div className="pg-node-spec-row">
+                <dt>HTTP</dt>
+                <dd>:{node.port}</dd>
               </div>
+              <div className="pg-node-spec-row">
+                <dt>gRPC</dt>
+                <dd>:{node.grpc_port}</dd>
+              </div>
+              <div className="pg-node-spec-row">
+                <dt>PID</dt>
+                <dd>{node.pid ?? "none"}</dd>
+              </div>
+            </dl>
+            {node.cluster ? (
+              <dl className="pg-node-stats">
+                <div className="pg-node-stat">
+                  <dt>Term</dt>
+                  <dd>{node.cluster.term}</dd>
+                </div>
+                <div className="pg-node-stat">
+                  <dt>Commit</dt>
+                  <dd>{node.cluster.last_applied_index}</dd>
+                </div>
+                <div className="pg-node-stat">
+                  <dt>Leader</dt>
+                  <dd>{node.cluster.leader_id ?? "none"}</dd>
+                </div>
+              </dl>
             ) : (
-              <div className="pg-node-stats">
-                <span>{node.running ? "no /cluster response yet" : "process stopped"}</span>
+              <div className="pg-node-stats pg-node-stats-pending">
+                <span>{node.running ? "Waiting for cluster state" : "Process stopped"}</span>
               </div>
             )}
-          </div>
+          </article>
         );
       })}
     </div>
