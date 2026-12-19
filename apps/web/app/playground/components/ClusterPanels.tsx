@@ -14,7 +14,9 @@ import {
   LogsList,
   MetricsExplorer,
   ProvidersView,
+  clusterNodeRole,
 } from "./ClusterViews";
+import { toneClass } from "./DataViews";
 import { Icon } from "./icons";
 import { PanelError, PanelHead, PanelLoading, PanelSection, panelErrorText } from "./PanelKit";
 
@@ -120,17 +122,16 @@ export function ClusterPanel({
               {status.nodes.map((node) => {
                 const running = node.running || node.online;
                 const working = nodeBusy === node.id;
+                const role = clusterNodeRole(node);
                 return (
                   <div key={node.id} className="pg-node-action-row">
                     <div className="pg-node-action-info">
-                      <span className="pg-node-action-name">Node {node.id}</span>
-                      <span className="pg-muted pg-small">
-                        port {node.port} ·{" "}
-                        {node.online && node.cluster
-                          ? node.cluster.role
-                          : node.running
-                            ? "starting"
-                            : "offline"}
+                      <div className="pg-node-action-title">
+                        <span className="pg-node-action-name">Node {node.id}</span>
+                        <span className={`pg-pill ${toneClass(role.tone)}`}>{role.label}</span>
+                      </div>
+                      <span className="pg-node-action-meta">
+                        HTTP :{node.port} · gRPC :{node.grpc_port} · PID {node.pid ?? "none"}
                       </span>
                     </div>
                     <div className="pg-node-action-buttons">
